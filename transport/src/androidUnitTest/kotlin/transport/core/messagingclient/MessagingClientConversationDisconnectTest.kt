@@ -62,6 +62,7 @@ class MessagingClientConversationDisconnectTest : BaseMessagingClientTest() {
         assertTrue(subject.currentState is MessagingClient.State.ReadOnly)
         verifySequence {
             connectSequence()
+            mockSessionDurationHandler.clearAndRemoveNotice()
             mockStateChangedListener.invoke(fromConfiguredToReadOnly())
             mockEventHandler.onEvent(eq(expectedEvent))
         }
@@ -80,7 +81,10 @@ class MessagingClientConversationDisconnectTest : BaseMessagingClientTest() {
         )
 
         verify { mockEventHandler.onEvent(eq(expectedEvent)) }
-        verify(exactly = 0) { mockStateChangedListener.invoke(fromConfiguredToReadOnly()) }
+        verify(exactly = 0) {
+            mockStateChangedListener.invoke(fromConfiguredToReadOnly())
+            mockSessionDurationHandler.clearAndRemoveNotice()
+        }
     }
 
     @Test
@@ -95,6 +99,46 @@ class MessagingClientConversationDisconnectTest : BaseMessagingClientTest() {
         verifySequence {
             connectToReadOnlySequence()
         }
+    }
+
+    @Test
+    fun `when configured session is ReadOnly and has session duration`() {
+        val givenDurationSeconds = 600L
+        val givenExpirationDate = 1700000000L
+        every { mockPlatformSocket.sendMessage(match { Request.isConfigureRequest(it) }) } answers {
+            slot.captured.onMessage(
+                Response.configureSuccess(
+                    readOnly = true,
+                    durationSeconds = givenDurationSeconds,
+                    expirationDate = givenExpirationDate
+                )
+            )
+        }
+
+        subject.connect()
+
+        assertThat(subject.currentState).isReadOnly()
+        verify { mockSessionDurationHandler.updateSessionDuration(givenDurationSeconds, null) }
+        verify(exactly = 0) { mockSessionDurationHandler.updateSessionDuration(any(), givenExpirationDate) }
+    }
+
+    @Test
+    fun `when configured session is not ReadOnly and has session duration`() {
+        val givenDurationSeconds = 600L
+        val givenExpirationDate = 1700000000L
+        every { mockPlatformSocket.sendMessage(match { Request.isConfigureRequest(it) }) } answers {
+            slot.captured.onMessage(
+                Response.configureSuccess(
+                    durationSeconds = givenDurationSeconds,
+                    expirationDate = givenExpirationDate
+                )
+            )
+        }
+
+        subject.connect()
+
+        assertThat(subject.currentState).isConfigured(connected = true, newSession = true)
+        verify { mockSessionDurationHandler.updateSessionDuration(givenDurationSeconds, givenExpirationDate) }
     }
 
     @Test

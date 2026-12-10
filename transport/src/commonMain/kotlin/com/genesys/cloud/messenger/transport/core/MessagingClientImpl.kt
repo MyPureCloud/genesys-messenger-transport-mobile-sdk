@@ -317,9 +317,14 @@ internal class MessagingClientImpl(
     }
 
     private fun sendSafeHealthCheck() {
-        if (stateMachine.currentState is State.Configured || stateMachine.isReadOnly()) {
+        if (stateMachine.currentState !is State.Configured) {
+            log.w { LogMessages.HEALTH_CHECK_SKIPPED_INVALID_STATE }
+            return
+        }
+        try {
             sendHealthCheck()
-        } else {
+        } catch (exception: IllegalStateException) {
+            // The state can change on the socket thread between the check above and send().
             log.w { LogMessages.HEALTH_CHECK_SKIPPED_INVALID_STATE }
         }
     }
@@ -483,7 +488,8 @@ internal class MessagingClientImpl(
             reconnectionHandler.clear()
             jwtHandler.clear()
             internalCustomAttributesStore.maxCustomDataBytes = this.maxCustomDataBytes
-            sessionDurationHandler.updateSessionDuration(durationSeconds, expirationDate)
+            // A read-only session can't be extended: report its duration, but schedule no expiration timers.
+            sessionDurationHandler.updateSessionDuration(durationSeconds, if (readOnly) null else expirationDate)
             synchronizePushService()
             if (readOnly) {
                 stateMachine.onReadOnly()
@@ -682,7 +688,11 @@ internal class MessagingClientImpl(
     private fun handleHealthCheck(message: Message) {
         val durationSeconds = message.metadata[DURATION_SECONDS_KEY]?.toLongOrNull()
         val expirationDate = message.metadata[EXPIRATION_DATE_KEY]?.toLongOrNull()
-        sessionDurationHandler.updateSessionDuration(durationSeconds, expirationDate)
+        // A response to a health check sent before a read-only disconnect must not touch the session duration:
+        // it would restart the expiration timers and send Event.SessionDuration again.
+        if (!stateMachine.isReadOnly()) {
+            sessionDurationHandler.updateSessionDuration(durationSeconds, expirationDate)
+        }
         eventHandler.onEvent(Event.HealthChecked)
     }
 
@@ -701,7 +711,12 @@ internal class MessagingClientImpl(
             if (isOutbound()) {
                 // Every Outbound event should be reported to UI.
                 events.forEach {
-                    if (it is Event.ConversationDisconnect && isReadOnly) stateMachine.onReadOnly()
+                    if (it is Event.ConversationDisconnect && isReadOnly) {
+                        // A read-only session can't be extended: stop the session duration timers
+                        // and remove a shown expiration notice before reporting the disconnect.
+                        sessionDurationHandler.clearAndRemoveNotice()
+                        stateMachine.onReadOnly()
+                    }
                     eventHandler.onEvent(it)
                 }
             } else {

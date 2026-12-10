@@ -497,6 +497,7 @@ class MessagingClientAuthTest : BaseMessagingClientTest() {
             mockPlatformSocket.sendMessage(match { Request.isConfigureAuthenticatedRequest(it) })
             mockSessionDurationHandler.updateSessionDuration(any(), any())
             mockStateChangedListener(fromConnectedToConfigured)
+            mockSessionDurationHandler.clearAndRemoveNotice()
             mockStateChangedListener(fromConfiguredToReadOnly())
             mockLogger.d(capture(logSlot))
             mockPlatformSocket.sendMessage(match { Request.isCloseAllConnectionsRequest(it) })

@@ -2,12 +2,16 @@ package transport.core.messagingclient
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import com.genesys.cloud.messenger.transport.core.MessagingClient
+import com.genesys.cloud.messenger.transport.core.StateMachine
 import com.genesys.cloud.messenger.transport.core.events.Event
 import com.genesys.cloud.messenger.transport.core.events.HEALTH_CHECK_COOL_DOWN_MILLISECONDS
+import com.genesys.cloud.messenger.transport.core.isReadOnly
 import com.genesys.cloud.messenger.transport.util.Platform
 import com.genesys.cloud.messenger.transport.util.logs.LogMessages
 import com.genesys.cloud.messenger.transport.utility.TestValues
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifySequence
 import org.junit.Test
@@ -172,5 +176,96 @@ class MessagingClientHealthCheckTest : BaseMessagingClientTest() {
             mockSessionDurationHandler.updateSessionDuration(null, givenExpirationDate)
             mockEventHandler.onEvent(Event.HealthChecked)
         }
+    }
+
+    @Test
+    fun `when SocketListener invoke onMessage with HealthCheck response in ReadOnly state`() {
+        val givenDurationSeconds = 3600L
+        val givenExpirationDate = 1700000000L
+        subject.connect()
+        slot.captured.onMessage(
+            Response.structuredMessageWithEvents(
+                events = Response.StructuredEvent.presenceDisconnect,
+                metadata = mapOf("readOnly" to "true")
+            )
+        )
+
+        slot.captured.onMessage(Response.healthCheckResponseWithSessionDuration(givenDurationSeconds, givenExpirationDate))
+
+        assertThat(subject.currentState).isReadOnly()
+        verify { mockEventHandler.onEvent(Event.HealthChecked) }
+        verify(exactly = 0) {
+            mockSessionDurationHandler.updateSessionDuration(givenDurationSeconds, any())
+            mockSessionDurationHandler.updateSessionDuration(any(), givenExpirationDate)
+        }
+    }
+
+    @Test
+    fun `when session duration triggers health check after Presence Disconnect with readOnly`() {
+        subject.connect()
+        slot.captured.onMessage(
+            Response.structuredMessageWithEvents(
+                events = Response.StructuredEvent.presenceDisconnect,
+                metadata = mapOf("readOnly" to "true")
+            )
+        )
+
+        triggerSessionDurationHealthCheck()
+
+        assertThat(subject.currentState).isReadOnly()
+        verifyHealthCheckSkipped()
+    }
+
+    @Test
+    fun `when session duration triggers health check and configured session is ReadOnly`() {
+        every { mockPlatformSocket.sendMessage(match { Request.isConfigureRequest(it) }) } answers {
+            slot.captured.onMessage(Response.configureSuccess(readOnly = true))
+        }
+        subject.connect()
+
+        triggerSessionDurationHealthCheck()
+
+        assertThat(subject.currentState).isReadOnly()
+        verifyHealthCheckSkipped()
+    }
+
+    @Test
+    fun `when session duration triggers health check and client is Configured`() {
+        subject.connect()
+
+        triggerSessionDurationHealthCheck()
+
+        verify { mockPlatformSocket.sendMessage(match { Request.isEchoRequest(it) }) }
+        verify(exactly = 0) { mockLogger.w(match { it() == LogMessages.HEALTH_CHECK_SKIPPED_INVALID_STATE }) }
+    }
+
+    @Test
+    fun `when session duration triggers health check but state changes before it is sent`() {
+        val mockStateMachine: StateMachine =
+            mockk(relaxed = true) {
+                every { currentState } returnsMany
+                    listOf(
+                        MessagingClient.State.Configured(connected = true, newSession = true),
+                        MessagingClient.State.ReadOnly,
+                    )
+            }
+        buildSubject(stateMachine = mockStateMachine)
+
+        triggerSessionDurationHealthCheck()
+
+        verifyHealthCheckSkipped()
+    }
+
+    /** Runs the health check callback the newest client registered on the session duration handler. */
+    private fun triggerSessionDurationHealthCheck() {
+        val triggers = mutableListOf<() -> Unit>()
+        verify { mockSessionDurationHandler.setTriggerHealthCheck(capture(triggers)) }
+        triggers.last().invoke()
+    }
+
+    private fun verifyHealthCheckSkipped() {
+        verify(exactly = 0) { mockPlatformSocket.sendMessage(match { Request.isEchoRequest(it) }) }
+        verify { mockLogger.w(capture(logSlot)) }
+        assertThat(logSlot.last().invoke()).isEqualTo(LogMessages.HEALTH_CHECK_SKIPPED_INVALID_STATE)
     }
 }

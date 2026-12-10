@@ -289,7 +289,7 @@ internal object LogMessages {
         "Clearing session duration handler with active expiration notice. Removing notice."
 
     const val HEALTH_CHECK_SKIPPED_INVALID_STATE =
-        "Health check skipped: MessagingClient is not in Configured or ReadOnly state."
+        "Health check skipped: MessagingClient is not in Configured state."
 
     // Action Timer
     fun startingTimer(delayMillis: Long) = "Starting timer with delay: $delayMillis ms"

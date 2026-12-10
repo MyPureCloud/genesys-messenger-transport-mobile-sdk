@@ -18,7 +18,16 @@ internal object Response {
         allowedMedia: String = AllowedMedia.empty,
         blockedExtensions: String = AllowedMedia.emptyBlockedExtensions,
         clearedExistingSession: Boolean = false,
-    ): String = """{"type":"response","class":"SessionResponse","code":200,"body":{"connected":$connected,"newSession":true,"readOnly":$readOnly,"maxCustomDataBytes":$maxCustomDataBytes$allowedMedia$blockedExtensions,"clearedExistingSession":$clearedExistingSession}}"""
+        durationSeconds: Long? = null,
+        expirationDate: Long? = null,
+    ): String {
+        val sessionDuration =
+            listOfNotNull(
+                durationSeconds?.let { ""","durationSeconds":$it""" },
+                expirationDate?.let { ""","expirationDate":$it""" },
+            ).joinToString("")
+        return """{"type":"response","class":"SessionResponse","code":200,"body":{"connected":$connected,"newSession":true,"readOnly":$readOnly,"maxCustomDataBytes":$maxCustomDataBytes$allowedMedia$blockedExtensions,"clearedExistingSession":$clearedExistingSession$sessionDuration}}"""
+    }
 
     const val configureSuccessWithNewSessionFalse =
         """{"type":"response","class":"SessionResponse","code":200,"body":{"connected":true,"newSession":false}}"""
